@@ -17,23 +17,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-]
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-// Days until the next occurrence of {month(1-12), day} — mirrors backend
-function daysToGo(month, day) {
-  const now = new Date()
-  const m = Number(month) || 1
-  const d = Number(day) || 1
-  let next = new Date(now.getFullYear(), m - 1, d)
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  if (next < today) next = new Date(now.getFullYear() + 1, m - 1, d)
-  return Math.max(0, Math.round((next - now) / 86400000))
-}
-
 const slugify = (s) => String(s || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 const BLANK_FESTIVAL = {
@@ -176,7 +159,7 @@ export default function AdminFestivals() {
                   {f.eyebrow && <p className="text-[10px] uppercase tracking-wide text-pink-400 font-bold mb-0.5">{f.eyebrow}</p>}
                   <h4 className="font-bold text-gray-800 leading-tight">{f.name}</h4>
                   <p className="text-xs text-gray-400 mt-0.5">
-                    {f.tagline ? `${f.tagline} · ` : ''}{Number(f.day) || 1} {MONTHS_SHORT[(Number(f.month) || 1) - 1]} · {(f.hampers || []).length} hampers
+                    {f.tagline ? `${f.tagline} · ` : ''}{(f.hampers || []).length} hampers
                   </p>
                   <div className="flex gap-1.5 mt-3">
                     <button
@@ -238,20 +221,6 @@ export default function AdminFestivals() {
             <div>
               <FieldLabel>Tagline</FieldLabel>
               <Input value={editing.tagline || ''} onChange={e => setField('tagline', e.target.value)} placeholder="Festival of lights" className="h-11 rounded-xl border-gray-200" />
-            </div>
-            <div>
-              <FieldLabel>Month</FieldLabel>
-              <select
-                value={Number(editing.month) || 1}
-                onChange={e => setField('month', Number(e.target.value))}
-                className="w-full h-11 rounded-xl border border-gray-200 px-3 text-sm bg-white outline-none focus:ring-2 focus:ring-pink-300"
-              >
-                {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-              </select>
-            </div>
-            <div>
-              <FieldLabel>Day</FieldLabel>
-              <Input type="number" min={1} max={31} value={editing.day ?? 1} onChange={e => setField('day', e.target.value)} className="h-11 rounded-xl border-gray-200" />
             </div>
             <div>
               <FieldLabel>Eyebrow</FieldLabel>
