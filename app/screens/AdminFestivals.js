@@ -12,7 +12,7 @@ import {
 } from '../components/CatalogKit'
 import {
   Flame, Plus, Pencil, Trash2, Loader2, Star,
-  ToggleLeft, ToggleRight, Package, ImageIcon,
+  ToggleLeft, ToggleRight, Package, ImageIcon, ArrowUp, ArrowDown,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -82,6 +82,25 @@ export default function AdminFestivals() {
     if (saved) showToast(next ? 'Added to home carousel' : 'Removed from home carousel', 'success')
   }
 
+  // Same order customers see: featured first, then Sort order.
+  const ordered = [...docs].sort((a, b) =>
+    (Number(b.featured) - Number(a.featured)) || ((Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)))
+
+  const [reordering, setReordering] = useState(false)
+  const move = async (idx, dir) => {
+    const j = dir === 'up' ? idx - 1 : idx + 1
+    if (reordering || j < 0 || j >= ordered.length) return
+    setReordering(true)
+    const arr = [...ordered]
+    ;[arr[idx], arr[j]] = [arr[j], arr[idx]]
+    // Renumber sortOrder to the new positions; only save the cards that changed.
+    for (let k = 0; k < arr.length; k++) {
+      if ((Number(arr[k].sortOrder) || 0) !== k) await saveDoc({ ...arr[k], sortOrder: k })
+    }
+    setReordering(false)
+    showToast('Order updated', 'success')
+  }
+
   const handleDelete = async () => {
     setRemoving(true)
     const okDel = await removeDoc(deleting.id)
@@ -121,7 +140,7 @@ export default function AdminFestivals() {
           </div>
           <div>
             <h3 className="font-display text-xl text-gray-900 leading-tight">Trending Hampers</h3>
-            <p className="text-xs text-gray-400">The Home hampers carousel (star = show on Home) + each collection&apos;s landing page · {docs.length} total</p>
+            <p className="text-xs text-gray-400">Home hampers carousel · star = show on Home · ↑↓ arrows = order on Home · {docs.length} total</p>
           </div>
         </div>
         <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
@@ -141,7 +160,7 @@ export default function AdminFestivals() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {docs.map(f => {
+          {ordered.map((f, idx) => {
             const active = isActiveDoc(f)
             return (
               <div key={f.id} className={`bg-white rounded-2xl border-2 border-gray-100 shadow-sm overflow-hidden transition-all ${active ? '' : 'opacity-60'}`}>
@@ -154,6 +173,19 @@ export default function AdminFestivals() {
                       <Star className="w-3 h-3 fill-current" /> FEATURED
                     </span>
                   )}
+                  {/* Reorder — position on the customer Home */}
+                  <div className="absolute top-2 right-2 flex flex-col gap-1">
+                    <button disabled={idx === 0 || reordering} onClick={() => move(idx, 'up')}
+                      title="Move up (earlier on Home)"
+                      className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
+                      <ArrowUp className="w-3.5 h-3.5 text-gray-700" />
+                    </button>
+                    <button disabled={idx === ordered.length - 1 || reordering} onClick={() => move(idx, 'down')}
+                      title="Move down (later on Home)"
+                      className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
+                      <ArrowDown className="w-3.5 h-3.5 text-gray-700" />
+                    </button>
+                  </div>
                 </div>
                 <div className="p-4">
                   {f.eyebrow && <p className="text-[10px] uppercase tracking-wide text-pink-400 font-bold mb-0.5">{f.eyebrow}</p>}
