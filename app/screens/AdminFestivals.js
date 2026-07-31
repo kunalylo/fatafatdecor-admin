@@ -86,6 +86,13 @@ export default function AdminFestivals() {
   const ordered = [...docs].sort((a, b) =>
     (Number(b.featured) - Number(a.featured)) || ((Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0)))
 
+  // Availability filter: all / shown (active) / hidden (inactive)
+  const [availFilter, setAvailFilter] = useState('all')
+  const visible = ordered.filter(f =>
+    availFilter === 'all' ? true : availFilter === 'shown' ? isActiveDoc(f) : !isActiveDoc(f))
+  const shownCount = ordered.filter(isActiveDoc).length
+  const hiddenCount = ordered.length - shownCount
+
   const [reordering, setReordering] = useState(false)
   const move = async (idx, dir) => {
     const j = dir === 'up' ? idx - 1 : idx + 1
@@ -148,6 +155,21 @@ export default function AdminFestivals() {
         </Button>
       </div>
 
+      {/* Availability filter */}
+      <div className="flex gap-2">
+        {[
+          { id: 'all',    label: `All · ${ordered.length}` },
+          { id: 'shown',  label: `Available · ${shownCount}` },
+          { id: 'hidden', label: `Not available · ${hiddenCount}` },
+        ].map(t => (
+          <button key={t.id} onClick={() => setAvailFilter(t.id)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors ${
+              availFilter === t.id ? 'btn-primary-luxury text-white' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {/* List */}
       {fetching ? (
         <div className="flex justify-center items-center py-10">
@@ -160,7 +182,13 @@ export default function AdminFestivals() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {ordered.map((f, idx) => {
+          {visible.length === 0 && (
+            <div className="col-span-full text-center py-10 text-gray-400 text-sm">
+              No {availFilter === 'shown' ? 'available' : 'hidden'} hampers.
+            </div>
+          )}
+          {visible.map((f) => {
+            const idx = ordered.indexOf(f)
             const active = isActiveDoc(f)
             return (
               <div key={f.id} className={`bg-white rounded-2xl border-2 border-gray-100 shadow-sm overflow-hidden transition-all ${active ? '' : 'opacity-60'}`}>
@@ -173,19 +201,21 @@ export default function AdminFestivals() {
                       <Star className="w-3 h-3 fill-current" /> FEATURED
                     </span>
                   )}
-                  {/* Reorder — position on the customer Home */}
-                  <div className="absolute top-2 right-2 flex flex-col gap-1">
-                    <button disabled={idx === 0 || reordering} onClick={() => move(idx, 'up')}
-                      title="Move up (earlier on Home)"
-                      className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
-                      <ArrowUp className="w-3.5 h-3.5 text-gray-700" />
-                    </button>
-                    <button disabled={idx === ordered.length - 1 || reordering} onClick={() => move(idx, 'down')}
-                      title="Move down (later on Home)"
-                      className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
-                      <ArrowDown className="w-3.5 h-3.5 text-gray-700" />
-                    </button>
-                  </div>
+                  {/* Reorder — position on the customer Home (only in the All view) */}
+                  {availFilter === 'all' && (
+                    <div className="absolute top-2 right-2 flex flex-col gap-1">
+                      <button disabled={idx === 0 || reordering} onClick={() => move(idx, 'up')}
+                        title="Move up (earlier on Home)"
+                        className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
+                        <ArrowUp className="w-3.5 h-3.5 text-gray-700" />
+                      </button>
+                      <button disabled={idx === ordered.length - 1 || reordering} onClick={() => move(idx, 'down')}
+                        title="Move down (later on Home)"
+                        className="w-7 h-7 rounded-lg bg-white/90 flex items-center justify-center shadow-sm disabled:opacity-30 hover:bg-white transition-colors">
+                        <ArrowDown className="w-3.5 h-3.5 text-gray-700" />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="p-4">
                   {f.eyebrow && <p className="text-[10px] uppercase tracking-wide text-pink-400 font-bold mb-0.5">{f.eyebrow}</p>}
