@@ -54,7 +54,9 @@ class ErrorBoundary extends Component {
 // which has two tabs: All Items (Excel) + Reference Designs (AI-cured uploads)
 const ALL_NAV_ITEMS = [
   { id: 'dashboard',   label: 'Dashboard',   icon: LayoutDashboard, adminOnly: false },
-  { id: 'orders',      label: 'Orders',       icon: ShoppingBag,    adminOnly: false },
+  // Orders holds BOTH tabs (design + gift), so `gifts` alone still grants access — a sub-admin
+  // who could previously see gift orders under the Gifts tab keeps that access after the move.
+  { id: 'orders',      label: 'Orders',       icon: ShoppingBag,    adminOnly: false, anyOf: ['orders', 'gifts'] },
   { id: 'inventory',   label: 'Inventory',    icon: Package,        adminOnly: false },
   { id: 'delivery',    label: 'Team',         icon: Users,          adminOnly: false },
   { id: 'slots',       label: 'Slots',        icon: Clock,          adminOnly: false },
@@ -139,11 +141,14 @@ function AdminPanel() {
     return [...out]
   })()
 
-  // Filter nav: full admin sees all; sub-admin sees only permitted + dashboard
+  // Filter nav: full admin sees all; sub-admin sees only permitted + dashboard.
+  // `anyOf` lets one tab be reachable via several permissions (Orders = orders OR gifts).
   const visibleNav = ALL_NAV_ITEMS.filter(item => {
     if (item.adminOnly) return isFullAdmin
     if (isFullAdmin)    return true
-    return item.id === 'dashboard' || userPerms.includes(item.id)
+    if (item.id === 'dashboard') return true
+    if (item.anyOf)     return item.anyOf.some(p => userPerms.includes(p))
+    return userPerms.includes(item.id)
   })
 
   const activeNav = visibleNav.find(n => n.id === adminTab) || visibleNav[0]

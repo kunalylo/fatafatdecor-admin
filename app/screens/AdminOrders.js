@@ -3,7 +3,9 @@
 import { useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { api } from '../lib/constants'
-import { Search, RefreshCw, ChevronDown, ChevronUp, Package, MapPin, Clock, User, Phone } from 'lucide-react'
+import { Search, RefreshCw, ChevronDown, ChevronUp, Package, MapPin, Clock, User, Phone, Gift, Sparkles } from 'lucide-react'
+import AdminGiftOrders from './AdminGiftOrders'
+import OrderStats, { orderStats } from '../components/OrderStats'
 
 const STATUS_STYLES = {
   pending:    'bg-yellow-100 text-yellow-700 border-yellow-200',
@@ -20,7 +22,55 @@ const STATUSES = ['pending', 'assigned', 'en_route', 'arrived', 'decorating', 'd
 
 const fmtStatus = (s) => (s || 'unknown').replace(/_/g, ' ')
 
+// ── Shell: Design Orders | Gift Orders ───────────────────────────────
+// Gift orders ARE orders, so they live here rather than buried under the Gifts catalog editor.
 export default function AdminOrders() {
+  const { user, orders } = useApp()
+  const isFullAdmin = user?.role === 'admin'
+  const perms       = user?.permissions || []
+  // Preserve existing access: a sub-admin with only `gifts` still reaches gift orders here,
+  // and one with only `orders` still sees design orders — neither gains the other.
+  const canDesign = isFullAdmin || perms.includes('orders')
+  const canGift   = isFullAdmin || perms.includes('gifts')
+
+  const [tab, setTab] = useState(() => (canDesign ? 'design' : 'gift'))
+  const activeTab = (tab === 'design' && !canDesign) ? 'gift' : (tab === 'gift' && !canGift) ? 'design' : tab
+  const showSwitcher = canDesign && canGift
+
+  const designCount = orders.filter(o => o.payment_status !== 'pending').length
+
+  return (
+    <div className="p-6 space-y-4">
+      {showSwitcher && (
+        <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit">
+          <button
+            onClick={() => setTab('design')}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+              activeTab === 'design' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4" /> Design Orders
+              <span className="text-[11px] font-bold text-gray-400">{designCount}</span>
+            </span>
+          </button>
+          <button
+            onClick={() => setTab('gift')}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+              activeTab === 'gift' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <span className="flex items-center gap-2"><Gift className="w-4 h-4" /> Gift Orders</span>
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'design' ? <DesignOrders /> : <AdminGiftOrders />}
+    </div>
+  )
+}
+
+function DesignOrders() {
   const { orders, setOrders, showToast } = useApp()
   const [search, setSearch]   = useState('')
   const [filter, setFilter]   = useState('all')
@@ -60,9 +110,12 @@ export default function AdminOrders() {
   })
 
   const sorted = [...filtered].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))
+  const stats  = orderStats(realOrders, o => o.payment_amount)
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="space-y-4">
+
+      <OrderStats stats={stats} />
 
       {/* Controls */}
       <div className="flex flex-col sm:flex-row gap-3">

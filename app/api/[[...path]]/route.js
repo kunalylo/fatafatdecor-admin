@@ -51,6 +51,22 @@ function cors(res) {
 
 function ok(data) { return cors(NextResponse.json(data)) }
 function err(msg, status = 400) { return cors(NextResponse.json({ error: msg }, { status })) }
+
+// Orders store only user_id — resolve the customer in one $in lookup so admin lists can show
+// WHO ordered, not just an address. Mirrors withCustomer() in ai_service/api/routes/admin.js.
+async function withCustomer(db, orders) {
+  const ids = [...new Set(orders.map(o => o.user_id).filter(Boolean))]
+  if (!ids.length) return orders.map(({ _id, ...o }) => o)
+  const users = await db.collection('users')
+    .find({ id: { $in: ids } })
+    .project({ _id: 0, id: 1, name: 1, phone: 1, email: 1 })
+    .toArray()
+  const byId = Object.fromEntries(users.map(u => [u.id, u]))
+  return orders.map(({ _id, ...o }) => {
+    const u = byId[o.user_id]
+    return u ? { ...o, user_name: u.name || '', user_phone: u.phone || '', user_email: u.email || '' } : o
+  })
+}
 function hashPwd(pwd) { return crypto.createHash('sha256').update(pwd).digest('hex') }
 
 function makeToken(payload) {
@@ -462,7 +478,7 @@ async function handleRoute(request, { params }) {
     // uses this path because plain /orders there is customer-scoped (own orders only).
     if (path[0] === 'admin' && path[1] === 'orders' && !path[2] && method === 'GET') {
       const orders = await db.collection('orders').find({}).sort({ created_at: -1 }).toArray()
-      return ok(orders.map(({ _id, ...o }) => o))
+      return ok(await withCustomer(db, orders))
     }
     // Admin: update any order. Mirrors the Railway backend's PUT /admin/orders/:id.
     if (path[0] === 'admin' && path[1] === 'orders' && path[2] && method === 'PUT') {
@@ -1048,7 +1064,7 @@ async function handleRoute(request, { params }) {
     // ====== ADMIN GIFT ORDERS ======
     if (path[0] === 'admin' && path[1] === 'gift-orders' && method === 'GET') {
       const giftOrders = await db.collection('gift_orders').find({}).sort({ created_at: -1 }).toArray()
-      return ok(giftOrders.map(({ _id, ...o }) => o))
+      return ok(await withCustomer(db, giftOrders))
     }
     if (path[0] === 'admin' && path[1] === 'gift-orders' && path[2] && method === 'PUT') {
       const body = await request.json(); delete body._id

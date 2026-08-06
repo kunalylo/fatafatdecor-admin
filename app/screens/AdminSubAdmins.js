@@ -12,12 +12,12 @@ import { Input } from '@/components/ui/input'
 
 // All permission options matching the nav tab IDs
 const PERMISSION_OPTIONS = [
-  { id: 'orders',    label: 'Orders',     desc: 'View and manage orders' },
+  { id: 'orders',    label: 'Orders',     desc: 'View and manage design (decoration) orders' },
   { id: 'inventory', label: 'Inventory',  desc: 'Manage items + AI reference designs' },
   { id: 'delivery',  label: 'Team',       desc: 'Manage decorator team' },
   { id: 'slots',     label: 'Slots',      desc: 'Manage delivery slots' },
   { id: 'users',     label: 'Customers',  desc: 'View and edit customers' },
-  { id: 'gifts',     label: 'Gifts',      desc: 'Manage gift catalog and gift orders' },
+  { id: 'gifts',     label: 'Gifts',      desc: 'Gift catalog, plus gift orders under Orders → Gift Orders' },
   { id: 'trending',  label: 'Trending Decor',   desc: 'Manage the Trending Decorations rail on Home' },
   { id: 'festivals', label: 'Trending Hampers', desc: 'Manage the Home hampers carousel + festival landing pages' },
   { id: 'bulkcorp',  label: 'Bulk & Corp',desc: 'Manage bulk tiers, hampers and corporate packages' },
