@@ -30,15 +30,16 @@ export default function AdminOrders() {
 
   const refresh = async () => {
     setLoading(true)
-    const data = await api('orders')
-    if (!data.error) setOrders(data)
+    const data = await api('admin/orders')
     setLoading(false)
+    if (!Array.isArray(data)) { showToast(data?.error || 'Could not load orders', 'error'); return }
+    setOrders(data)
     showToast('Orders refreshed', 'success')
   }
 
   const updateStatus = async (orderId, newStatus) => {
     setUpdating(orderId + newStatus)
-    const data = await api(`orders/${orderId}`, { method: 'PUT', body: { delivery_status: newStatus } })
+    const data = await api(`admin/orders/${orderId}`, { method: 'PUT', body: { delivery_status: newStatus } })
     setUpdating(null)
     if (!data.error) {
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, delivery_status: newStatus } : o))
@@ -51,7 +52,7 @@ export default function AdminOrders() {
   const filtered = realOrders.filter(o => {
     const matchesFilter = filter === 'all' || o.delivery_status === filter
     const matchesSearch = !search ||
-      o.id.includes(search) ||
+      (o.id || '').includes(search) ||
       (o.delivery_address || '').toLowerCase().includes(search.toLowerCase()) ||
       (o.user_name || '').toLowerCase().includes(search.toLowerCase()) ||
       (o.user_phone || '').includes(search)
@@ -129,7 +130,7 @@ export default function AdminOrders() {
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                        <span className="font-mono text-xs text-gray-500">{order.id.slice(0, 12)}...</span>
+                        <span className="font-mono text-xs text-gray-500">{(order.id || '').slice(0, 12)}...</span>
                         <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${STATUS_STYLES[order.delivery_status] || 'bg-gray-100 text-gray-600 border-gray-200'}`}>
                           {fmtStatus(order.delivery_status)}
                         </span>

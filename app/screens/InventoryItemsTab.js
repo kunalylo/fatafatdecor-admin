@@ -13,7 +13,8 @@ export default function InventoryItemsTab() {
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState('')        // debounced value actually sent to the API
+  const [searchInput, setSearchInput] = useState('')
   const [category, setCategory] = useState('')
   const [color, setColor] = useState('')
   const [finish, setFinish] = useState('')
@@ -59,7 +60,7 @@ export default function InventoryItemsTab() {
     const res = await api(`admin/inventory/items?${params.toString()}`)
     setLoading(false)
     if (res.error) { showToast(res.error, 'error'); return }
-    setItems(res.items || [])
+    setItems(Array.isArray(res.items) ? res.items : [])
     setTotalPages(res.pages || 1)
   }
 
@@ -67,6 +68,13 @@ export default function InventoryItemsTab() {
     const res = await api('admin/inventory/stats')
     if (!res.error) setStats(res)
   }
+
+  // Debounce typing — the inventory is thousands of SKUs, one request per keystroke is wasteful
+  // and lets a slow earlier response overwrite a newer one.
+  useEffect(() => {
+    const t = setTimeout(() => { setPage(1); setSearch(searchInput) }, searchInput ? 350 : 0)
+    return () => clearTimeout(t)
+  }, [searchInput])
 
   useEffect(() => { loadItems() }, [page, search, category, color, finish, autoOnly, usedOnly])
   useEffect(() => { loadStats() }, [])
@@ -89,8 +97,15 @@ export default function InventoryItemsTab() {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {},
         body: fd,
       })
-      const data = await res.json()
       setImporting(false)
+      // Multipart bypasses the api() helper, so handle session expiry the same way it does.
+      if (res.status === 401) {
+        localStorage.removeItem('admin_token')
+        localStorage.removeItem('fd_admin_user')
+        window.dispatchEvent(new CustomEvent('fd:auth-expired'))
+        return
+      }
+      const data = await res.json().catch(() => ({ error: `Import failed (${res.status})` }))
       if (data.error) { showToast(data.error, 'error'); return }
       showToast(`Imported ${data.imported}, updated ${data.updated} (${data.errors} errors)`, 'success')
       e.target.value = ''
@@ -111,8 +126,8 @@ export default function InventoryItemsTab() {
           <input
             type="text"
             placeholder="Search SKU, color, category..."
-            value={search}
-            onChange={e => { setSearch(e.target.value); setPage(1) }}
+            value={searchInput}
+            onChange={e => setSearchInput(e.target.value)}
             className="w-full pl-9 pr-3 py-2 bg-white/70 border border-white/80 rounded-lg text-sm focus:outline-none focus:border-pink-400"
           />
         </div>
@@ -167,7 +182,7 @@ export default function InventoryItemsTab() {
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div className="glass-floating p-4 rounded-2xl">
             <p className="text-xs text-gray-500">Total SKUs</p>
-            <p className="text-2xl font-bold text-gray-900">{stats.total.toLocaleString()}</p>
+            <p className="text-2xl font-bold text-gray-900">{(stats.total || 0).toLocaleString()}</p>
           </div>
           <button
             onClick={() => { setUsedOnly(true); setAutoOnly(false); setPage(1) }}
@@ -205,7 +220,7 @@ export default function InventoryItemsTab() {
             className="px-3 py-2 bg-white/70 border border-white/80 rounded-lg text-sm focus:outline-none"
           >
             <option value="">All categories</option>
-            {stats.categories.map(c => (
+            {(stats.categories || []).map(c => (
               <option key={c.name} value={c.name}>{c.name} ({c.count})</option>
             ))}
           </select>
@@ -215,7 +230,7 @@ export default function InventoryItemsTab() {
             className="px-3 py-2 bg-white/70 border border-white/80 rounded-lg text-sm focus:outline-none"
           >
             <option value="">All colors</option>
-            {stats.colors.slice(0, 30).map(c => (
+            {(stats.colors || []).slice(0, 30).map(c => (
               <option key={c.name} value={c.name}>{c.name} ({c.count})</option>
             ))}
           </select>
@@ -225,7 +240,7 @@ export default function InventoryItemsTab() {
             className="px-3 py-2 bg-white/70 border border-white/80 rounded-lg text-sm focus:outline-none"
           >
             <option value="">All finishes</option>
-            {stats.finishes.map(f => (
+            {(stats.finishes || []).map(f => (
               <option key={f.name} value={f.name}>{f.name} ({f.count})</option>
             ))}
           </select>
@@ -245,9 +260,12 @@ export default function InventoryItemsTab() {
             />
             <span className="text-purple-700 font-semibold flex items-center gap-1"><Zap className="w-3.5 h-3.5" /> Auto-created only</span>
           </label>
-          {(category || color || finish || search || autoOnly || usedOnly) && (
+          {(category || color || finish || searchInput || autoOnly || usedOnly) && (
             <button
-              onClick={() => { setCategory(''); setColor(''); setFinish(''); setSearch(''); setAutoOnly(false); setUsedOnly(false); setPage(1) }}
+              // Clear both search states in the same batch. Setting only searchInput would let
+              // the filter reset fire one request with the OLD search term, then the debounce
+              // fire a second — and a slow first response could land last and win.
+              onClick={() => { setCategory(''); setColor(''); setFinish(''); setSearchInput(''); setSearch(''); setAutoOnly(false); setUsedOnly(false); setPage(1) }}
               className="px-3 py-2 text-sm text-gray-600 hover:text-gray-900 flex items-center gap-1"
             >
               <X className="w-3 h-3" /> Clear

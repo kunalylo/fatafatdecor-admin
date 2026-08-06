@@ -35,21 +35,41 @@ const STATUS_COLORS = {
 }
 
 export default function AdminDashboard() {
-  const { orders, setOrders, items, deliveryPersons, showToast } = useApp()
+  const { user, orders, setOrders, items, setItems, deliveryPersons, setDeliveryPersons, showToast } = useApp()
   const [referencesCount, setReferencesCount] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
+
+  // Same permission gate AppContext uses for the initial load. The backend's requireAdmin
+  // accepts any sub_admin without checking the granular `permissions` array, so these calls
+  // would otherwise SUCCEED and surface counts a restricted sub-admin isn't meant to see.
+  const isFullAdmin  = user?.role === 'admin'
+  const perms        = user?.permissions || []
+  const canOrders    = isFullAdmin || perms.includes('orders')
+  const canTeam      = isFullAdmin || perms.includes('delivery')
+  const canInventory = isFullAdmin || ['inventory', 'items', 'kits', 'smart'].some(p => perms.includes(p))
 
   useEffect(() => {
     api('admin/references-stats').then(d => { if (!d.error) setReferencesCount(d.active || 0) })
   }, [])
 
+  // Refresh every tile this admin is allowed to see, not just the orders table.
   const refresh = async () => {
     setRefreshing(true)
-    const [ordersData, refStats] = await Promise.all([api('orders'), api('admin/references-stats')])
-    if (!ordersData.error) setOrders(ordersData)
-    if (!refStats.error)   setReferencesCount(refStats.active || 0)
+    const [ordersData, refStats, team, inventory] = await Promise.all([
+      canOrders    ? api('admin/orders')                       : null,
+      api('admin/references-stats'),
+      canTeam      ? api('delivery-persons')                   : null,
+      canInventory ? api('admin/inventory/items?limit=200')     : null,
+    ])
+    if (Array.isArray(ordersData)) setOrders(ordersData)
+    if (!refStats.error)           setReferencesCount(refStats.active || 0)
+    if (Array.isArray(team))       setDeliveryPersons(team)
+    if (Array.isArray(inventory?.items)) setItems(inventory.items)
     setRefreshing(false)
-    showToast('Dashboard refreshed', 'success')
+    // Only the orders fetch can meaningfully fail here; if it wasn't attempted, report the refresh
+    // as successful rather than blaming a call that never ran.
+    const failed = canOrders && !Array.isArray(ordersData)
+    showToast(failed ? (ordersData?.error || 'Refresh failed') : 'Dashboard refreshed', failed ? 'error' : 'success')
   }
 
   // Exclude unpaid draft orders (customer cancelled Razorpay before paying) — not real orders
@@ -137,11 +157,14 @@ export default function AdminDashboard() {
               {recentOrders.map(order => (
                 <tr key={order.id} className="hover:bg-gray-50 transition-colors">
                   <td className="px-6 py-4">
-                    <p className="font-semibold text-gray-700 font-mono text-xs">{order.id.slice(0, 8)}...</p>
+                    <p className="font-semibold text-gray-700 font-mono text-xs">{(order.id || '').slice(0, 8)}...</p>
                     <p className="text-xs text-gray-400">{(order.items || []).length} item(s)</p>
                   </td>
                   <td className="px-6 py-4">
-                    <p className="text-sm text-gray-700 truncate max-w-[160px]">{order.delivery_address || '—'}</p>
+                    <p className="text-sm text-gray-700 truncate max-w-[160px]">{order.user_name || order.delivery_address || '—'}</p>
+                    {order.user_name && order.delivery_address && (
+                      <p className="text-[10px] text-gray-400 truncate max-w-[160px]">{order.delivery_address}</p>
+                    )}
                     {order.delivery_slot && (
                       <p className="text-[10px] text-gray-400">{order.delivery_slot.date} {order.delivery_slot.time_label}</p>
                     )}

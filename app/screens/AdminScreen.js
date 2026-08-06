@@ -328,12 +328,18 @@ function SmartKitCreator() {
 }
 
 // ===== SLOTS MANAGER =====
+// Dates are formatted from LOCAL calendar parts. toISOString() converts to UTC, which in
+// IST (UTC+5:30) rolls back to the previous day any time before 05:30 — the admin would
+// then be blocking yesterday's slots.
+const localDate = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 function SlotsManager() {
   const { showToast } = useApp()
   const today = new Date()
   const dates = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today); d.setDate(d.getDate() + i)
-    return d.toISOString().split('T')[0]
+    return localDate(d)
   })
   const [selectedDate, setSelectedDate] = useState(dates[0])
   const [slots, setSlots] = useState([])
@@ -358,11 +364,10 @@ function SlotsManager() {
   const toggleBlock = async (hour, isCurrentlyBlocked) => {
     const newBlocked = !isCurrentlyBlocked
     const data = await api('admin/block-slot', { method: 'POST', body: { date: selectedDate, hour, blocked: newBlocked } })
-    if (!data.error) {
-      setBlockedHours(prev => newBlocked ? [...prev, hour] : prev.filter(h => h !== hour))
-      setSlots(prev => prev.map(s => s.hour === hour ? { ...s, available: !newBlocked && s.available_count > 0, admin_blocked: newBlocked } : s))
-      showToast(newBlocked ? `${hour}:00 slot blocked` : `${hour}:00 slot opened`, newBlocked ? 'error' : 'success')
-    }
+    if (data.error) { showToast(data.error, 'error'); return }
+    setBlockedHours(prev => newBlocked ? [...prev, hour] : prev.filter(h => h !== hour))
+    setSlots(prev => prev.map(s => s.hour === hour ? { ...s, available: !newBlocked && s.available_count > 0, admin_blocked: newBlocked } : s))
+    showToast(newBlocked ? `${hour}:00 slot blocked` : `${hour}:00 slot opened`, newBlocked ? 'error' : 'success')
   }
 
   return (
@@ -376,7 +381,9 @@ function SlotsManager() {
           <p className="text-xs text-gray-400 mb-3">Block a time slot so customers cannot book it. Useful when all decorators are busy or unavailable.</p>
           <div className="flex gap-2 overflow-x-auto pb-2">
             {dates.map(d => {
-              const dt = new Date(d)
+              // Parse as local, not UTC — `new Date('2026-08-05')` is UTC midnight.
+              const [yy, mm, dd] = d.split('-').map(Number)
+              const dt = new Date(yy, mm - 1, dd)
               return (
                 <button key={d} onClick={() => setSelectedDate(d)}
                   className={`shrink-0 w-16 py-2 rounded-xl text-center transition-all ${selectedDate === d ? 'btn-primary-luxury text-white' : 'bg-white/70 border border-white/80'}`}>

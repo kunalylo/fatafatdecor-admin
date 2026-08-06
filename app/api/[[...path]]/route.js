@@ -33,11 +33,19 @@ async function connectToMongo() {
   }
 }
 
+// The admin panel only ever calls this API from its own origin, and same-origin requests need
+// no CORS headers at all. So we no longer default to `*` — an unset CORS_ORIGINS now means
+// "same-origin only", which is the correct posture for an admin API. Set CORS_ORIGINS
+// explicitly if a real cross-origin caller is ever needed.
+// (Allow-Credentials is dropped: auth is a Bearer token from localStorage, not a cookie, and
+// browsers reject `Allow-Credentials: true` alongside `Allow-Origin: *` anyway.)
 function cors(res) {
-  res.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || '*')
-  res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-  res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  res.headers.set('Access-Control-Allow-Credentials', 'true')
+  const allowOrigin = process.env.CORS_ORIGINS
+  if (allowOrigin) {
+    res.headers.set('Access-Control-Allow-Origin', allowOrigin)
+    res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  }
   return res
 }
 
@@ -448,6 +456,20 @@ async function handleRoute(request, { params }) {
       const order = { id: uuidv4(), user_id, design_id, items: design.items_used, total_cost: design.total_cost, payment_status: 'pending', payment_amount: 0, delivery_person_id: null, delivery_slot: null, delivery_status: 'pending', delivery_address: delivery_address || '', delivery_location: { lat: delivery_lat || null, lng: delivery_lng || null }, created_at: new Date() }
       await db.collection('orders').insertOne(order)
       await db.collection('designs').updateOne({ id: design_id }, { $set: { status: 'ordered' } })
+      const { _id, ...clean } = order; return ok(clean)
+    }
+    // Admin: all orders. Mirrors the Railway backend's GET /admin/orders — the admin panel
+    // uses this path because plain /orders there is customer-scoped (own orders only).
+    if (path[0] === 'admin' && path[1] === 'orders' && !path[2] && method === 'GET') {
+      const orders = await db.collection('orders').find({}).sort({ created_at: -1 }).toArray()
+      return ok(orders.map(({ _id, ...o }) => o))
+    }
+    // Admin: update any order. Mirrors the Railway backend's PUT /admin/orders/:id.
+    if (path[0] === 'admin' && path[1] === 'orders' && path[2] && method === 'PUT') {
+      const updates = await request.json(); delete updates._id
+      await db.collection('orders').updateOne({ id: path[2] }, { $set: { ...updates, updated_at: new Date() } })
+      const order = await db.collection('orders').findOne({ id: path[2] })
+      if (!order) return err('Order not found', 404)
       const { _id, ...clean } = order; return ok(clean)
     }
     if (path[0] === 'orders' && !path[1] && method === 'GET') {

@@ -101,11 +101,17 @@ export default function AdminFestivals() {
     const arr = [...ordered]
     ;[arr[idx], arr[j]] = [arr[j], arr[idx]]
     // Renumber sortOrder to the new positions; only save the cards that changed.
+    // Best-effort: keep going after a failure so we don't strand the remaining cards on stale
+    // positions, but don't claim success. saveDoc already toasts the underlying error.
+    let allOk = true
     for (let k = 0; k < arr.length; k++) {
-      if ((Number(arr[k].sortOrder) || 0) !== k) await saveDoc({ ...arr[k], sortOrder: k })
+      if ((Number(arr[k].sortOrder) || 0) !== k) {
+        if (!await saveDoc({ ...arr[k], sortOrder: k })) allOk = false
+      }
     }
     setReordering(false)
-    showToast('Order updated', 'success')
+    if (allOk) showToast('Order updated', 'success')
+    else showToast('Some cards did not save — reload and check the order', 'error')
   }
 
   const handleDelete = async () => {

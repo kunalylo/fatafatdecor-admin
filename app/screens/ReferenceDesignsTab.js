@@ -55,7 +55,7 @@ export default function ReferenceDesignsTab() {
     const res = await api(`admin/references?${params.toString()}`)
     setLoading(false)
     if (res.error) { showToast(res.error, 'error'); return }
-    setRefs(res.references || [])
+    setRefs(Array.isArray(res.references) ? res.references : [])
     setPages(res.pages || 1)
   }
 
@@ -71,13 +71,15 @@ export default function ReferenceDesignsTab() {
   useEffect(() => { load() }, [page, occasion, status, bracket, sort])
   useEffect(() => { loadStats() }, [])
 
-  // Poll while any reference is processing
+  // Poll while any reference is processing. Keyed on the boolean, not on `refs` — depending on
+  // the array tore down and rebuilt the interval after every poll (its own result changes refs).
+  const hasProcessing = refs.some(r => r.status === 'processing')
   useEffect(() => {
-    const hasProcessing = refs.some(r => r.status === 'processing')
     if (!hasProcessing) return
     const interval = setInterval(load, 5000)
     return () => clearInterval(interval)
-  }, [refs])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasProcessing, page, occasion, status, bracket, sort])
 
   if (selectedRef) {
     return (
@@ -133,7 +135,7 @@ export default function ReferenceDesignsTab() {
       )}
 
       {/* Budget Coverage — which brackets have references, click to filter */}
-      {coverage && (
+      {coverage?.brackets?.length > 0 && (
         <div className="glass-floating rounded-2xl p-4">
           <div className="flex items-center gap-2 mb-3">
             <TrendingUp className="w-4 h-4 text-pink-500" />

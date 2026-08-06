@@ -129,9 +129,10 @@ function GiftCatalog() {
   const fetchGifts = useCallback(async () => {
     setFetching(true)
     const d = await api('admin/gifts')
-    if (!d.error) setGifts(Array.isArray(d) ? d : [])
+    if (Array.isArray(d)) setGifts(d)
+    else if (d?.error) showToast(d.error, 'error')
     setFetching(false)
-  }, [])
+  }, [showToast])
 
   useEffect(() => { fetchGifts() }, [fetchGifts])
 
@@ -184,7 +185,7 @@ function GiftCatalog() {
       setLoading(false)
       if (d.error) { showToast(d.error, 'error'); return }
       showToast('Gift added', 'success')
-      setGifts(prev => [...prev, d].sort((a, b) => a.name.localeCompare(b.name)))
+      setGifts(prev => [...prev, d].sort((a, b) => (a?.name || '').localeCompare(b?.name || '')))
     }
     setShowForm(false)
   }
@@ -657,27 +658,25 @@ function GiftOrders() {
   const [filter, setFilter]     = useState('all')
   const [expanded, setExpanded] = useState(null)
 
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (announce = false) => {
     setFetching(true)
     const d = await api('admin/gift-orders')
-    if (!d.error) setOrders(Array.isArray(d) ? d : [])
     setFetching(false)
-  }, [])
+    if (Array.isArray(d)) {
+      setOrders(d)
+      if (announce) showToast('Gift orders refreshed', 'success')
+    } else if (d?.error) showToast(d.error, 'error')
+  }, [showToast])
 
   useEffect(() => { fetchOrders() }, [fetchOrders])
 
-  const refresh = async () => {
-    setFetching(true)
-    const d = await api('admin/gift-orders')
-    if (!d.error) setOrders(Array.isArray(d) ? d : [])
-    setFetching(false)
-    showToast('Gift orders refreshed', 'success')
-  }
+  const refresh = () => fetchOrders(true)
 
+  // Tracks `${orderId}:${status}` so only the clicked button shows a spinner.
   const [updatingOrder, setUpdatingOrder] = useState(null)
 
   const handleUpdateOrderStatus = async (orderId, newStatus) => {
-    setUpdatingOrder(orderId)
+    setUpdatingOrder(`${orderId}:${newStatus}`)
     const d = await api(`admin/gift-orders/${orderId}`, { method: 'PUT', body: { delivery_status: newStatus } })
     setUpdatingOrder(null)
     if (d.error) { showToast(d.error, 'error'); return }
@@ -685,7 +684,7 @@ function GiftOrders() {
     showToast(`Order status updated to ${fmtStatus(newStatus)}`, 'success')
   }
 
-  const STATUSES = ['pending', 'assigned', 'en_route', 'arrived', 'delivered']
+  const STATUSES = ['pending', 'assigned', 'en_route', 'arrived', 'delivered', 'cancelled']
 
   const filtered = orders.filter(o => {
     const matchesFilter = filter === 'all' || o.delivery_status === filter
@@ -826,14 +825,17 @@ function GiftOrders() {
                       <div className="flex items-center gap-2 pt-1">
                         <p className="text-xs font-semibold text-gray-500 shrink-0">Update Status:</p>
                         <div className="flex flex-wrap gap-1.5">
-                          {STATUSES.map(s => (
-                            <button key={s} disabled={updatingOrder === order.id || order.delivery_status === s}
-                              onClick={() => handleUpdateOrderStatus(order.id, s)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors disabled:opacity-40
-                                ${order.delivery_status === s ? 'bg-pink-500 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-500'}`}>
-                              {updatingOrder === order.id ? <Loader2 className="w-3 h-3 animate-spin inline" /> : fmtStatus(s)}
-                            </button>
-                          ))}
+                          {STATUSES.map(s => {
+                            const busy = updatingOrder === `${order.id}:${s}`
+                            return (
+                              <button key={s} disabled={!!updatingOrder || order.delivery_status === s}
+                                onClick={() => handleUpdateOrderStatus(order.id, s)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors disabled:opacity-40
+                                  ${order.delivery_status === s ? 'bg-pink-500 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-500'}`}>
+                                {busy ? <Loader2 className="w-3 h-3 animate-spin inline" /> : fmtStatus(s)}
+                              </button>
+                            )
+                          })}
                         </div>
                       </div>
 

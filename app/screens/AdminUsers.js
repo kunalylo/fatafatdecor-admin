@@ -29,21 +29,27 @@ export default function AdminUsers() {
     setFetching(true)
     const url = q ? `admin/users?search=${encodeURIComponent(q)}` : 'admin/users'
     const d = await api(url)
-    if (!d.error) setUsers(Array.isArray(d) ? d : [])
+    if (Array.isArray(d)) setUsers(d)
+    else if (d?.error) showToast(d.error, 'error')
     setFetching(false)
-  }, [])
+  }, [showToast])
 
-  useEffect(() => { fetchUsers() }, [fetchUsers])
-
-  // Debounced search
+  // Debounced search. Also covers the initial load (searchInput starts '') — a separate
+  // mount effect would fire a second, identical request.
   useEffect(() => {
     const t = setTimeout(() => {
       setPage(1)
       setSearch(searchInput)
       fetchUsers(searchInput)
-    }, 400)
+    }, searchInput ? 400 : 0)
     return () => clearTimeout(t)
   }, [searchInput, fetchUsers])
+
+  // Deleting the last row on the last page would otherwise leave a blank table.
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(users.length / PAGE_SIZE))
+    if (page > maxPage) setPage(maxPage)
+  }, [users.length, page])
 
   const openEdit = (u) => {
     setEditUser(u)

@@ -165,8 +165,15 @@ export default function ReferenceUploadModal({ onClose, onUploaded }) {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {},
         body: fd,
       })
-      const data = await res.json()
       setUploading(false)
+      // Multipart bypasses the api() helper, so handle session expiry the same way it does.
+      if (res.status === 401) {
+        localStorage.removeItem('admin_token')
+        localStorage.removeItem('fd_admin_user')
+        window.dispatchEvent(new CustomEvent('fd:auth-expired'))
+        return
+      }
+      const data = await res.json().catch(() => ({ error: `Upload failed (${res.status})` }))
       if (data.error) { showToast(data.error, 'error'); return }
       showToast('Reference uploaded. AI is analyzing...', 'success')
       onUploaded?.(data.id)

@@ -71,9 +71,11 @@ export function AppProvider({ children }) {
       const hasAll = user?.role === 'admin'
       // Legacy permission tokens 'items', 'kits', 'smart' all map to the new 'inventory' nav
       const hasInventory = perms.includes('inventory') || perms.includes('items') || perms.includes('kits') || perms.includes('smart')
-      if (hasAll || hasInventory)               api('admin/inventory/items?limit=200').then(d => !d.error && setItems(d.items || []))
-      if (hasAll || perms.includes('delivery')) api('delivery-persons').then(d => !d.error && setDeliveryPersons(d))
-      if (hasAll || perms.includes('orders'))   api('orders').then(d => !d.error && setOrders(d))
+      // `admin/*` endpoints only — the plain /orders and /items routes are customer-scoped
+      // (they filter by the caller's own user_id) and would return an empty list for an admin.
+      if (hasAll || hasInventory)               api('admin/inventory/items?limit=200').then(d => !d.error && setItems(Array.isArray(d.items) ? d.items : []))
+      if (hasAll || perms.includes('delivery')) api('delivery-persons').then(d => Array.isArray(d) && setDeliveryPersons(d))
+      if (hasAll || perms.includes('orders'))   api('admin/orders').then(d => Array.isArray(d) && setOrders(d))
     }
   }, [user])
 

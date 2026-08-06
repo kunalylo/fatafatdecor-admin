@@ -42,9 +42,10 @@ export default function AdminSubAdmins() {
   const fetchSubAdmins = useCallback(async () => {
     setFetching(true)
     const d = await api('admin/sub-admins')
-    if (!d.error) setSubAdmins(d)
+    if (Array.isArray(d)) setSubAdmins(d)
+    else if (d?.error) showToast(d.error, 'error')
     setFetching(false)
-  }, [])
+  }, [showToast])
 
   useEffect(() => { fetchSubAdmins() }, [fetchSubAdmins])
 

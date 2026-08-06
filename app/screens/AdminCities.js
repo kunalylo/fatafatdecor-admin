@@ -25,9 +25,10 @@ export default function AdminCities() {
   const fetchCities = useCallback(async () => {
     setFetching(true)
     const d = await api('cities')
-    if (!d.error) setCities(Array.isArray(d) ? d : [])
+    if (Array.isArray(d)) setCities(d)
+    else if (d?.error) showToast(d.error, 'error')
     setFetching(false)
-  }, [])
+  }, [showToast])
 
   useEffect(() => { fetchCities() }, [fetchCities])
 
@@ -60,7 +61,7 @@ export default function AdminCities() {
       setLoading(false)
       if (d.error) { showToast(d.error, 'error'); return }
       showToast('City added', 'success')
-      setCities(prev => [...prev, d].sort((a, b) => a.name.localeCompare(b.name)))
+      setCities(prev => [...prev, d].sort((a, b) => (a?.name || '').localeCompare(b?.name || '')))
     }
     setShowForm(false)
   }
