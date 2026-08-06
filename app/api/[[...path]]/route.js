@@ -52,6 +52,97 @@ function cors(res) {
 function ok(data) { return cors(NextResponse.json(data)) }
 function err(msg, status = 400) { return cors(NextResponse.json({ error: msg }, { status })) }
 
+// ── City pricing (mirrors ai_service/api/routes/city-pricing.js — keep in sync) ──
+const DESIGN_MIN_PRICE = 3000
+const DESIGN_MAX_PRICE = 300000
+
+const SEED_PRICING_CITIES = [
+  { id: 'ranchi', name: 'Ranchi Normal', markup_percent: 0,  active: true, sortOrder: 0 },
+  { id: 'delhi',  name: 'Delhi 25%',     markup_percent: 25, active: true, sortOrder: 1 },
+]
+
+async function ensurePricingCities(db) {
+  if (await db.collection('pricing_cities').countDocuments() === 0) {
+    await db.collection('pricing_cities').insertMany(SEED_PRICING_CITIES.map(c => ({ ...c, created_at: new Date() })))
+  }
+}
+
+const clampMarkup = (n) => Math.min(500, Math.max(0, Math.round((Number(n) || 0) * 100) / 100))
+
+// "Ranchi Normal" -> 0 · "Delhi 25%" -> 25 · "Mumbai" -> falls back to the stored field
+function markupFromName(name) {
+  const s = String(name || '').toLowerCase()
+  const pct = s.match(/(\d+(?:\.\d+)?)\s*%/)
+  if (pct) return clampMarkup(Number(pct[1]))
+  if (/\bnormal\b/.test(s)) return 0
+  return null
+}
+function resolveMarkup({ name, markup_percent }) {
+  const fromName = markupFromName(name)
+  return fromName !== null ? fromName : clampMarkup(markup_percent)
+}
+const applyCityMarkup = (basePrice, markupPercent) =>
+  Math.round((Number(basePrice) || 0) * (1 + (Number(markupPercent) || 0) / 100))
+
+const DESIGN_VISION_PROMPT = `You are the senior pricing estimator for FatafatDecor, an Indian event-decoration company (Ranchi & Delhi). You are shown ONE photo of a finished decoration setup. Price it for the Indian market, in INR.
+
+Return ONLY a JSON object:
+{
+  "name": "short saleable name, max 6 words (e.g. 'Pastel Birthday Balloon Arch')",
+  "description": "2-3 sentences describing what the customer gets: the elements, colours, materials and the mood. Written to sell, no pricing talk.",
+  "occasion": "birthday | anniversary | wedding | baby_shower | engagement | corporate | festival | housewarming | new_year | party | dinner",
+  "setup_type": "indoor | outdoor | venue",
+  "complexity": "simple | standard | premium | luxury",
+  "items": [{"name":"...","quantity":N,"unit_cost":N,"line_cost":N}],
+  "materials_cost": N,
+  "labour_cost": N,
+  "setup_time_minutes": N,
+  "base_price": N,
+  "price_reasoning": "one sentence justifying the number"
+}
+
+HOW TO PRICE (follow exactly):
+1. Itemise every visible element with realistic Indian WHOLESALE unit costs, e.g.
+   latex balloon Rs 3-6 · chrome/metallic latex Rs 8-12 · 18in foil Rs 60-120 ·
+   large number/letter foil Rs 150-300 · fairy/LED string (10m) Rs 120-250 ·
+   backdrop stand hire Rs 400-900 · fabric drape panel Rs 250-600 ·
+   artificial floral cluster Rs 150-400 · fresh rose stem Rs 15-35 ·
+   neon sign hire Rs 800-2000 · ring/circle frame hire Rs 500-1200 ·
+   printed banner/name cutout Rs 250-700.
+2. materials_cost = sum of line_cost.
+3. labour_cost: simple Rs 800-1500 · standard Rs 1500-3000 · premium Rs 3000-6000 ·
+   luxury Rs 6000-15000 (2 people, travel and setup included).
+4. base_price = round(materials_cost * 2 + labour_cost) to the nearest 100.
+   The 2x on materials is the company's standard margin — never skip it.
+5. Sanity-check base_price against these real bands and adjust if it falls outside:
+   small balloon bouquet / single pillar      Rs 3,000 - 5,000
+   standard room birthday (arch + backdrop)   Rs 6,000 - 12,000
+   rich backdrop + florals + lights + props   Rs 15,000 - 30,000
+   large hall / stage / heavy fresh florals    Rs 40,000 - 100,000
+   full venue or wedding mandap                Rs 100,000 - 300,000
+6. base_price must be between 3000 and 300000.
+
+base_price is the DECORATION-ONLY price. Do NOT add GST, delivery, setup fees or platform fees — those are applied later by the system.`
+
+// The model occasionally ignores step 4 or 6 — rebuild from its own itemisation and clamp.
+function reconcileDesignPrice(a) {
+  const materials = Math.max(0, Number(a.materials_cost) || 0)
+  const labour    = Math.max(0, Number(a.labour_cost) || 0)
+  const stated    = Math.round(Number(a.base_price) || 0)
+  const derived   = Math.round((materials * 2 + labour) / 100) * 100
+  let price = stated
+  let note  = null
+  if (!stated || stated < DESIGN_MIN_PRICE || stated > DESIGN_MAX_PRICE) {
+    price = derived
+    note  = `AI price ${stated || 0} out of range — rebuilt from materials x2 + labour`
+  } else if (derived > 0 && Math.abs(stated - derived) / derived > 0.35) {
+    price = derived
+    note  = `AI price ${stated} disagreed with its own itemisation (${derived}) — used the itemisation`
+  }
+  price = Math.min(DESIGN_MAX_PRICE, Math.max(DESIGN_MIN_PRICE, Math.round(price / 100) * 100))
+  return { price, note, materials, labour, derived }
+}
+
 // Orders store only user_id — resolve the customer in one $in lookup so admin lists can show
 // WHO ordered, not just an address. Mirrors withCustomer() in ai_service/api/routes/admin.js.
 async function withCustomer(db, orders) {
@@ -1073,6 +1164,187 @@ async function handleRoute(request, { params }) {
       const order = await db.collection('gift_orders').findOne({ id: path[2] })
       if (!order) return err('Gift order not found', 404)
       const { _id, ...clean } = order; return ok(clean)
+    }
+
+    // ====== CITY PRICING (mirrors ai_service/api/routes/city-pricing.js) ======
+    if (path[0] === 'admin' && path[1] === 'pricing-cities' && !path[2] && method === 'GET') {
+      await ensurePricingCities(db)
+      const cities = await db.collection('pricing_cities').find({}).sort({ sortOrder: 1, name: 1 }).toArray()
+      const counts = await db.collection('city_designs').aggregate([{ $group: { _id: '$city_id', n: { $sum: 1 } } }]).toArray()
+      const byCity = Object.fromEntries(counts.map(c => [c._id, c.n]))
+      return ok(cities.map(({ _id, ...c }) => ({ ...c, design_count: byCity[c.id] || 0 })))
+    }
+    if (path[0] === 'admin' && path[1] === 'pricing-cities' && !path[2] && method === 'POST') {
+      await ensurePricingCities(db)
+      const b = await request.json()
+      const name = String(b.name || '').trim()
+      if (!name) return err('City name is required')
+      const dupe = await db.collection('pricing_cities').findOne({ name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } })
+      if (dupe) return err('A city with that name already exists')
+      const city = {
+        id: uuidv4(), name,
+        markup_percent: resolveMarkup({ name, markup_percent: b.markup_percent }),
+        active: b.active !== false,
+        sortOrder: Number(b.sortOrder) || await db.collection('pricing_cities').countDocuments(),
+        created_at: new Date(),
+      }
+      await db.collection('pricing_cities').insertOne(city)
+      const { _id, ...clean } = city
+      return ok({ ...clean, design_count: 0 })
+    }
+    if (path[0] === 'admin' && path[1] === 'pricing-cities' && path[2] && method === 'PUT') {
+      const b = await request.json()
+      const current = await db.collection('pricing_cities').findOne({ id: path[2] })
+      if (!current) return err('City not found', 404)
+      const name = b.name !== undefined ? String(b.name).trim() : current.name
+      if (!name) return err('City name is required')
+      const $set = {
+        name,
+        markup_percent: resolveMarkup({ name, markup_percent: b.markup_percent !== undefined ? b.markup_percent : current.markup_percent }),
+        updated_at: new Date(),
+      }
+      if (b.active !== undefined)    $set.active = !!b.active
+      if (b.sortOrder !== undefined) $set.sortOrder = Number(b.sortOrder) || 0
+      await db.collection('pricing_cities').updateOne({ id: path[2] }, { $set })
+      const repriced = $set.markup_percent !== current.markup_percent
+      if (repriced) {
+        const designs = await db.collection('city_designs').find({ city_id: path[2] }).toArray()
+        for (const d of designs) {
+          await db.collection('city_designs').updateOne({ id: d.id }, { $set: {
+            markup_percent: $set.markup_percent,
+            final_price: applyCityMarkup(d.base_price, $set.markup_percent),
+            updated_at: new Date(),
+          } })
+        }
+      }
+      const updated = await db.collection('pricing_cities').findOne({ id: path[2] })
+      const { _id, ...clean } = updated
+      const design_count = await db.collection('city_designs').countDocuments({ city_id: path[2] })
+      return ok({ ...clean, design_count, repriced })
+    }
+    if (path[0] === 'admin' && path[1] === 'pricing-cities' && path[2] && method === 'DELETE') {
+      const r = await db.collection('pricing_cities').deleteOne({ id: path[2] })
+      if (!r.deletedCount) return err('City not found', 404)
+      const { deletedCount } = await db.collection('city_designs').deleteMany({ city_id: path[2] })
+      return ok({ success: true, designs_deleted: deletedCount })
+    }
+
+    if (path[0] === 'admin' && path[1] === 'city-designs' && path[2] === 'analyze' && method === 'POST') {
+      const { image_base64, city_id } = await request.json()
+      if (!image_base64) return err('image_base64 required')
+      const OPENAI_KEY = process.env.OPENAI_API_KEY
+      if (!OPENAI_KEY) return err('OPENAI_API_KEY is not set for local dev — AI pricing runs on the deployed backend', 500)
+      await ensurePricingCities(db)
+      const city = city_id ? await db.collection('pricing_cities').findOne({ id: city_id }) : null
+      if (city_id && !city) return err('City not found', 404)
+      const markup = city ? resolveMarkup(city) : 0
+      const imgData = image_base64.startsWith('data:') ? image_base64 : `data:image/jpeg;base64,${image_base64}`
+      const [imageUrl, visionResp] = await Promise.all([
+        ikUploadFile(image_base64, `design_${Date.now()}.jpg`),
+        fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'gpt-4o', response_format: { type: 'json_object' }, max_tokens: 1600, temperature: 0.2,
+            messages: [
+              { role: 'system', content: DESIGN_VISION_PROMPT },
+              { role: 'user', content: [{ type: 'image_url', image_url: { url: imgData } }] },
+            ],
+          }),
+        }).then(r => r.json()).catch(e => ({ _error: e.message })),
+      ])
+      if (visionResp?._error)         return err(`AI request failed: ${visionResp._error}`, 502)
+      if (visionResp?.error?.message) return err(`AI error: ${visionResp.error.message}`, 502)
+      const content = visionResp?.choices?.[0]?.message?.content
+      if (!content) return err('AI analysis failed — no response', 502)
+      let a
+      try { a = JSON.parse(content) } catch { return err('AI returned invalid JSON', 502) }
+      const { price: basePrice, note, materials, labour, derived } = reconcileDesignPrice(a)
+      return ok({
+        name: String(a.name || 'Untitled Decoration').slice(0, 90),
+        description: String(a.description || '').slice(0, 600),
+        occasion: a.occasion || '', setup_type: a.setup_type || '', complexity: a.complexity || '',
+        items: Array.isArray(a.items) ? a.items.slice(0, 40) : [],
+        materials_cost: materials, labour_cost: labour,
+        setup_time_minutes: Number(a.setup_time_minutes) || 0,
+        price_reasoning: String(a.price_reasoning || '').slice(0, 300),
+        image: imageUrl || '',
+        base_price: basePrice, markup_percent: markup,
+        final_price: applyCityMarkup(basePrice, markup),
+        city_id: city?.id || null, city_name: city?.name || '',
+        derived_price: derived, price_note: note,
+      })
+    }
+    if (path[0] === 'admin' && path[1] === 'city-designs' && !path[2] && method === 'GET') {
+      const url = new URL(request.url)
+      const cityId = url.searchParams.get('city_id')
+      const q = cityId ? { city_id: cityId } : {}
+      const designs = await db.collection('city_designs').find(q).sort({ created_at: -1 }).toArray()
+      return ok(designs.map(({ _id, ...d }) => d))
+    }
+    if (path[0] === 'admin' && path[1] === 'city-designs' && !path[2] && method === 'POST') {
+      const b = await request.json()
+      const name = String(b.name || '').trim()
+      if (!name)      return err('Design name is required')
+      if (!b.city_id) return err('city_id is required')
+      const city = await db.collection('pricing_cities').findOne({ id: b.city_id })
+      if (!city) return err('City not found', 404)
+      const basePrice = Math.round(Number(b.base_price) || 0)
+      if (basePrice < DESIGN_MIN_PRICE || basePrice > DESIGN_MAX_PRICE) {
+        return err(`Base price must be between ${DESIGN_MIN_PRICE} and ${DESIGN_MAX_PRICE}`)
+      }
+      const markup = resolveMarkup(city)
+      const design = {
+        id: uuidv4(), city_id: city.id, city_name: city.name, name,
+        description: String(b.description || '').trim().slice(0, 600),
+        image: String(b.image || '').trim(),
+        occasion: b.occasion || '', setup_type: b.setup_type || '', complexity: b.complexity || '',
+        base_price: basePrice, markup_percent: markup,
+        final_price: applyCityMarkup(basePrice, markup),
+        ai: b.ai || null, active: b.active !== false, created_at: new Date(),
+      }
+      await db.collection('city_designs').insertOne(design)
+      const { _id, ...clean } = design
+      return ok(clean)
+    }
+    if (path[0] === 'admin' && path[1] === 'city-designs' && path[2] && method === 'PUT') {
+      const b = await request.json()
+      const current = await db.collection('city_designs').findOne({ id: path[2] })
+      if (!current) return err('Design not found', 404)
+      const $set = { updated_at: new Date() }
+      if (b.name !== undefined) {
+        const nm = String(b.name).trim()
+        if (!nm) return err('Design name is required')
+        $set.name = nm
+      }
+      if (b.description !== undefined) $set.description = String(b.description).slice(0, 600)
+      if (b.image !== undefined)       $set.image = String(b.image).trim()
+      if (b.occasion !== undefined)    $set.occasion = b.occasion
+      if (b.active !== undefined)      $set.active = !!b.active
+      let city = null
+      if (b.city_id && b.city_id !== current.city_id) {
+        city = await db.collection('pricing_cities').findOne({ id: b.city_id })
+        if (!city) return err('City not found', 404)
+        $set.city_id = city.id; $set.city_name = city.name
+      }
+      const effCity = city || await db.collection('pricing_cities').findOne({ id: current.city_id })
+      const markup = effCity ? resolveMarkup(effCity) : (current.markup_percent || 0)
+      const basePrice = b.base_price !== undefined ? Math.round(Number(b.base_price) || 0) : current.base_price
+      if (basePrice < DESIGN_MIN_PRICE || basePrice > DESIGN_MAX_PRICE) {
+        return err(`Base price must be between ${DESIGN_MIN_PRICE} and ${DESIGN_MAX_PRICE}`)
+      }
+      $set.base_price = basePrice
+      $set.markup_percent = markup
+      $set.final_price = applyCityMarkup(basePrice, markup)
+      await db.collection('city_designs').updateOne({ id: path[2] }, { $set })
+      const updated = await db.collection('city_designs').findOne({ id: path[2] })
+      const { _id, ...clean } = updated
+      return ok(clean)
+    }
+    if (path[0] === 'admin' && path[1] === 'city-designs' && path[2] && method === 'DELETE') {
+      const r = await db.collection('city_designs').deleteOne({ id: path[2] })
+      if (!r.deletedCount) return err('Design not found', 404)
+      return ok({ success: true })
     }
 
     return err(`Route /${path.join('/')} not found`, 404)
