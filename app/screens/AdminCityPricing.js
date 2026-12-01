@@ -403,6 +403,7 @@ function CityDesigns({ city, onBack }) {
   const [saving, setSaving]     = useState(false)
   const [deleting, setDeleting] = useState(null)
   const [dragOver, setDragOver] = useState(false)
+  const [lastFile, setLastFile] = useState(null)   // kept so "Re-price" can re-send the photo
   const fileRef = useRef(null)
 
   const load = useCallback(async () => {
@@ -415,18 +416,19 @@ function CityDesigns({ city, onBack }) {
 
   useEffect(() => { load() }, [load])
 
-  const handleFile = async (file) => {
+  const handleFile = async (file, force = false) => {
     if (!file) return
     if (!file.type.startsWith('image/')) { showToast('Please select an image file', 'error'); return }
     if (file.size > 20 * 1024 * 1024)    { showToast('Image must be under 20MB', 'error'); return }
 
     setAnalyzing(true)
     setDraft(null)
+    setLastFile(file)
     try {
       const { base64, phash } = await readImage(file)
       const d = await api('admin/city-designs/analyze', {
         method: 'POST',
-        body: { image_base64: base64, city_id: city.id, phash },
+        body: { image_base64: base64, city_id: city.id, phash, force },
       })
       if (d?.error) { showToast(d.error, 'error'); return }
       setDraft({ ...d, base_price: String(d.base_price) })
@@ -468,7 +470,7 @@ function CityDesigns({ city, onBack }) {
         image_sha256: draft.image_sha256,
         phash: draft.phash,
         ai: {
-          items: draft.items, materials_cost: draft.materials_cost, labour_cost: draft.labour_cost,
+          items: draft.items, items_total: draft.items_total,
           setup_time_minutes: draft.setup_time_minutes, price_reasoning: draft.price_reasoning,
           closest_comparable: draft.closest_comparable,
         },
@@ -587,10 +589,23 @@ function CityDesigns({ city, onBack }) {
           {/* Price breakdown */}
           <div className="bg-gray-50 rounded-xl p-4 space-y-2">
             <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Pricing</p>
-            {draft.materials_cost > 0 && (
-              <div className="flex justify-between text-xs text-gray-500">
-                <span>Materials {inr(draft.materials_cost)} × 2 + labour {inr(draft.labour_cost)}</span>
-                <span>= {inr(draft.derived_price)}</span>
+            {/* The elements ARE the price — no multiplier, no separate labour line. Each charge
+                is all-in (rent + material + labour) exactly as the Ranchi market quotes it. */}
+            {(draft.items || []).length > 0 && (
+              <div className="space-y-1 pb-1">
+                {draft.items.map((it, i) => (
+                  <div key={i} className="flex justify-between text-xs text-gray-500 gap-3">
+                    <span className="truncate">
+                      {it.name}
+                      {it.detail && <span className="text-gray-400"> · {it.detail}</span>}
+                    </span>
+                    <span className="shrink-0 tabular-nums">{inr(it.charge ?? it.line_cost ?? 0)}</span>
+                  </div>
+                ))}
+                <div className="flex justify-between text-xs font-semibold text-gray-600 pt-1 border-t border-gray-200">
+                  <span>{draft.items.length} element{draft.items.length === 1 ? '' : 's'}, all-in</span>
+                  <span className="tabular-nums">{inr(draft.items_total ?? draft.derived_price)}</span>
+                </div>
               </div>
             )}
             <div className="flex items-center justify-between gap-3">
@@ -630,24 +645,19 @@ function CityDesigns({ city, onBack }) {
           </div>
 
           {/* Detected items */}
-          {(draft.items || []).length > 0 && (
-            <details className="bg-white rounded-xl border border-gray-100">
-              <summary className="px-4 py-2.5 text-xs font-semibold text-gray-600 cursor-pointer select-none">
-                Detected materials ({draft.items.length})
-              </summary>
-              <div className="px-4 pb-3 space-y-1">
-                {draft.items.map((it, i) => (
-                  <div key={i} className="flex justify-between text-[11px] text-gray-500">
-                    <span className="truncate mr-2">{it.quantity}× {it.name}</span>
-                    <span className="shrink-0">{inr(it.line_cost || (it.unit_cost || 0) * (it.quantity || 1))}</span>
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
-
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => setDraft(null)} className="flex-1 h-11 rounded-xl border-gray-200">Discard</Button>
+            {lastFile && (
+              <Button
+                variant="outline"
+                onClick={() => handleFile(lastFile, true)}
+                disabled={analyzing || saving}
+                title="Ignore the saved price for this design and ask the AI again"
+                className="h-11 rounded-xl border-gray-200 px-4"
+              >
+                <RefreshCw className="w-4 h-4 mr-1.5" /> Re-price
+              </Button>
+            )}
             <Button onClick={saveDraft} disabled={saving || !priceValid} className="flex-1 h-11 rounded-xl btn-primary-luxury text-white border-0">
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Check className="w-4 h-4 mr-1.5" /> Save to {city.name}</>}
             </Button>

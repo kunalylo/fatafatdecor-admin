@@ -53,9 +53,7 @@ function ok(data) { return cors(NextResponse.json(data)) }
 function err(msg, status = 400) { return cors(NextResponse.json({ error: msg }, { status })) }
 
 // ── City pricing (mirrors ai_service/api/routes/city-pricing.js — keep in sync) ──
-const DESIGN_MIN_PRICE = 3000
-const DESIGN_MAX_PRICE = 300000
-
+// ── City pricing helpers (mirrors ai_service/api/routes/city-pricing.js — keep in sync) ──
 const SEED_PRICING_CITIES = [
   { id: 'ranchi', name: 'Ranchi Normal', markup_percent: 0,  active: true, sortOrder: 0 },
   { id: 'delhi',  name: 'Delhi 25%',     markup_percent: 25, active: true, sortOrder: 1 },
@@ -74,7 +72,7 @@ function markupFromName(name) {
   const s = String(name || '').toLowerCase()
   const pct = s.match(/(\d+(?:\.\d+)?)\s*%/)
   if (pct) return clampMarkup(Number(pct[1]))
-  if (/\bnormal\b/.test(s)) return 0
+  if (/normal/.test(s)) return 0
   return null
 }
 function resolveMarkup({ name, markup_percent }) {
@@ -84,50 +82,57 @@ function resolveMarkup({ name, markup_percent }) {
 const applyCityMarkup = (basePrice, markupPercent) =>
   Math.round((Number(basePrice) || 0) * (1 + (Number(markupPercent) || 0) / 100))
 
-// Price calibration from the company's OWN reference library — mirrors getPriceAnchors()
-// in ai_service/api/routes/city-pricing.js. The model used to invent a price from material
-// costs, which drifted high and was never twice the same.
-let anchorCache = { at: 0, text: '' }
-const ANCHOR_TTL_MS = 10 * 60 * 1000
+const DESIGN_MIN_PRICE = 3000
+const DESIGN_MAX_PRICE = 300000
 
-async function getPriceAnchors(db) {
-  if (anchorCache.text && Date.now() - anchorCache.at < ANCHOR_TTL_MS) return anchorCache.text
-  let text = ''
-  try {
-    const refs = await db.collection('reference_designs')
-      .find({ base_price: { $gt: 0 } }, { projection: { _id: 0, base_price: 1, occasion: 1, theme: 1 } })
-      .limit(500).toArray()
-    if (refs.length >= 10) {
-      const prices = refs.map(r => r.base_price).sort((a, b) => a - b)
-      const q = (p) => prices[Math.floor(prices.length * p)]
-      const sorted = [...refs].sort((a, b) => a.base_price - b.base_price)
-      const step = Math.max(1, Math.floor(sorted.length / 12))
-      const examples = []
-      for (let i = 0; i < sorted.length && examples.length < 12; i += step) {
-        const r = sorted[i]
-        const theme = String(r.theme || r.occasion || 'decoration').replace(/\s+/g, ' ').trim().slice(0, 60)
-        examples.push('  Rs ' + r.base_price + ' — ' + theme)
-      }
-      text = [
-        '',
-        "FATAFATDECOR'S OWN REAL PRICES (" + prices.length + ' previously priced setups) — THIS IS YOUR SCALE:',
-        '  cheapest Rs ' + prices[0] + ' · a quarter of jobs under Rs ' + q(0.25) + ' · HALF under Rs ' + q(0.5),
-        '  75% under Rs ' + q(0.75) + ' · 90% under Rs ' + q(0.9) + ' · dearest Rs ' + prices[prices.length - 1],
-        'Real examples, cheapest to dearest:',
-        examples.join('\n'),
-        '',
-        'Price THIS photo on the same scale. If your number lands above Rs ' + q(0.75) + ' you are almost',
-        'certainly over-pricing — check it against the examples above and come down unless the setup is',
-        'genuinely larger than those.',
-      ].join('\n')
-    }
-  } catch { /* calibration is best-effort — never block pricing on it */ }
-  anchorCache = { at: Date.now(), text }
-  return text
-}
+// ── The rate card ────────────────────────────────────────────────────
+// Ranchi / tier-2 India, ALL-IN per element: rent + material + labour + setup, i.e. what the
+// customer is charged for that element. This replaced an earlier model that treated these as
+// wholesale costs, doubled them and then added a separate labour line — which inflated a
+// Rs 4,500 backdrop to Rs 7,800. There is no multiplier and no labour line any more: the
+// elements simply add up to the price, so the arithmetic on screen is the arithmetic charged.
+const RATE_CARD = `RANCHI MARKET RATE CARD — ALL-IN CHARGE PER ELEMENT (rent + material + labour + setup).
+These are what the CUSTOMER PAYS for that element, not what it costs to buy. Never multiply them.
+
+BALLOON WORK
+  balloon garland/arch, light (60-100 balloons, single colour run)      Rs 1,000 - 1,500
+  balloon garland/arch, standard organic (100-150 balloons)             Rs 1,500 - 2,200
+  balloon garland/arch, dense premium (180-250, chrome/confetti/
+    double-stuffed, multi-size)                                         Rs 2,000 - 2,800
+  large multi-panel or full-wall balloon build (300+ balloons)          Rs 3,500 - 5,500
+  ceiling balloons / helium cluster                                     Rs   800 - 1,500
+  balloon bouquet or single pillar                                      Rs   600 - 1,200
+
+BACKDROPS
+  shimmer / sequin / foil-fringe wall                                   Rs 1,500 - 2,500
+  fabric drape panel backdrop                                           Rs   800 - 1,500
+  printed flex / themed board                                           Rs   800 - 1,500
+  round or arch frame panel, each                                       Rs   600 - 1,200
+  full stage or mandap structure                                        Rs 6,000 - 20,000
+
+SIGNS, PROPS, LIGHTING
+  acrylic/wooden name or "Happy Birthday" cutout                        Rs   500 -   800
+  neon sign (rent)                                                      Rs   800 - 1,500
+  fairy / LED string lighting                                           Rs   300 -   600
+  themed character cutouts or standees (set)                            Rs   600 - 1,200
+  cake table styling: plinths / cylinder stands (set)                   Rs   600 - 1,500
+  candles, lanterns, small props (set)                                  Rs   300 -   800
+
+FLOWERS
+  artificial floral cluster / garland run                               Rs   800 - 2,000
+  fresh flower work, light accents                                      Rs 1,500 - 3,000
+  fresh flower work, heavy (stage/mandap coverage)                      Rs 4,000 - 12,000
+
+REALITY CHECK — a typical home birthday (one shimmer or drape backdrop + one balloon garland
++ a name cutout + a styled cake table) totals Rs 3,500 - 6,500 in Ranchi. If your total for a
+setup of that size exceeds Rs 7,000 you have over-charged an element or counted something
+twice: go back and fix it. Reserve totals above Rs 15,000 for genuinely large builds — multiple
+full panels, stage work, or heavy fresh florals.`
 
 function buildVisionPrompt(anchors) {
-  return `You are FatafatDecor's pricing estimator. FatafatDecor is an Indian event-decoration company working in Ranchi and Delhi. You are shown ONE photo of a finished decoration setup and must price it in INR.
+  return `You are FatafatDecor's pricing estimator. FatafatDecor is an Indian event-decoration company working in Ranchi and Delhi. You are shown ONE photo of a finished decoration setup. Quote what a Ranchi customer pays for it, in INR.
+
+${RATE_CARD}
 ${anchors}
 
 Return ONLY a JSON object:
@@ -137,61 +142,57 @@ Return ONLY a JSON object:
   "occasion": "birthday | anniversary | wedding | baby_shower | engagement | corporate | festival | housewarming | new_year | party | dinner",
   "setup_type": "indoor | outdoor | venue",
   "complexity": "simple | standard | premium | luxury",
-  "items": [{"name":"...","quantity":N,"unit_cost":N,"line_cost":N}],
-  "materials_cost": N,
-  "labour_cost": N,
+  "items": [{"name":"element as named in the rate card","detail":"what you can see, e.g. '~200 dark green + chrome gold, confetti'","charge":N}],
+  "items_total": N,
   "setup_time_minutes": N,
   "closest_comparable": "quote the single closest real example above, verbatim",
   "base_price": N,
-  "price_reasoning": "one sentence: why this price, referencing the comparable"
+  "price_reasoning": "one sentence: which elements drive the price"
 }
 
-HOW TO PRICE — work through every step, do not skip one:
-1. Itemise ONLY what you can actually see, at Indian WHOLESALE unit costs:
-   latex balloon Rs 3-6 · chrome/metallic latex Rs 8-12 · 18in foil Rs 60-120 ·
-   large number/letter foil Rs 150-300 · fairy/LED string (10m) Rs 120-250 ·
-   backdrop stand hire Rs 400-900 · fabric drape panel Rs 250-600 ·
-   artificial floral cluster Rs 150-400 · fresh rose stem Rs 15-35 ·
-   neon sign hire Rs 800-2000 · ring/circle frame hire Rs 500-1200 ·
-   printed banner or name cutout Rs 250-700 · themed cutout/standee Rs 200-500.
-   Do NOT invent elements that are not visible. Count conservatively — a balloon
-   garland that looks dense is usually 80-150 balloons, not 400.
-2. materials_cost = sum of line_cost.
-3. labour_cost: simple Rs 800-1200 · standard Rs 1200-2200 · premium Rs 2200-4000 ·
-   luxury Rs 4000-9000 (two people, travel and setup included).
-4. Candidate price = materials_cost * 2 + labour_cost.
-5. Pick "closest_comparable" from the real examples above — the setup most similar in
-   SIZE and ELEMENT COUNT, not merely in colour or occasion.
-6. base_price must sit close to that comparable. If your step-4 candidate is more than
-   30% above the comparable, your item counts are inflated: reduce them and recompute.
-   Round to the nearest 100.
-7. base_price must be between ${DESIGN_MIN_PRICE} and ${DESIGN_MAX_PRICE}.
+HOW TO PRICE — follow exactly, do not improvise:
+1. List every DISTINCT element you can actually see, matched to a rate-card line. Elements, not
+   materials — one balloon garland is ONE element however many balloons it holds. A typical
+   setup has 3 to 6 elements; more than 8 means you are double-counting.
+2. Give each element ONE all-in "charge" from its rate-card band. Pick the low end for a small
+   or plain example, the high end for a dense, large or premium one.
+3. items_total = the sum of those charges.
+4. base_price = items_total. Do NOT multiply by anything. Do NOT add labour, travel, setup,
+   GST or fees — labour and setup are already inside every rate-card band, and the platform
+   adds its own fees later. Round to the nearest 100.
+5. Cross-check against the REALITY CHECK above and against "closest_comparable". If you are
+   outside the sensible range for a setup of that size, lower a charge or drop a duplicated
+   element and recompute.
+6. base_price must be between ${DESIGN_MIN_PRICE} and ${DESIGN_MAX_PRICE}.
 
-Most home birthday setups (one balloon garland, a backdrop and a cake table) are ORDINARY
-jobs, not premium ones. Reserve premium and luxury for genuinely large builds: multiple arch
-panels, heavy fresh florals, full stage or venue work.
-
-base_price is the DECORATION-ONLY price. Do NOT add GST, delivery, setup fees or platform
-fees — those are applied later by the system.`
+Do not invent elements that are not visible, and do not price the room, furniture, cake or food
+— only the decoration that FatafatDecor would install.`
 }
 
-// The model occasionally ignores step 4 or 7 — rebuild from its own itemisation and clamp.
+// Rebuild the price from the model's own itemisation and clamp it, so a stray headline number
+// can never reach the catalogue. With the all-in model the check is simply: does base_price
+// equal the sum of the element charges?
 function reconcileDesignPrice(a) {
-  const materials = Math.max(0, Number(a.materials_cost) || 0)
-  const labour    = Math.max(0, Number(a.labour_cost) || 0)
-  const stated    = Math.round(Number(a.base_price) || 0)
-  const derived   = Math.round((materials * 2 + labour) / 100) * 100
+  const items = Array.isArray(a.items) ? a.items : []
+  const summed = items.reduce((s, it) => s + (Number(it.charge ?? it.line_cost ?? 0) || 0), 0)
+  // Legacy shape (materials x2 + labour) may still arrive from a cached analysis.
+  const legacy = (Number(a.materials_cost) || 0) * 2 + (Number(a.labour_cost) || 0)
+  const itemsTotal = Math.round(Number(a.items_total) || summed || legacy)
+  const derived = Math.round(itemsTotal / 100) * 100
+  const stated = Math.round(Number(a.base_price) || 0)
+
   let price = stated
-  let note  = null
+  let note = null
   if (!stated || stated < DESIGN_MIN_PRICE || stated > DESIGN_MAX_PRICE) {
     price = derived
-    note  = `AI price ${stated || 0} out of range — rebuilt from materials x2 + labour`
-  } else if (derived > 0 && Math.abs(stated - derived) / derived > 0.35) {
+    note = `AI price ${stated || 0} was out of range — rebuilt from the element charges (${derived})`
+  } else if (derived > 0 && Math.abs(stated - derived) / derived > 0.15) {
+    // The elements ARE the price now, so tolerance is tight — anything else is arithmetic drift.
     price = derived
-    note  = `AI price ${stated} disagreed with its own itemisation (${derived}) — used the itemisation`
+    note = `AI quoted ${stated} but its elements add up to ${derived} — used the elements`
   }
   price = Math.min(DESIGN_MAX_PRICE, Math.max(DESIGN_MIN_PRICE, Math.round(price / 100) * 100))
-  return { price, note, materials, labour, derived }
+  return { price, note, itemsTotal, derived }
 }
 
 // ── Design identity: the same photo must always get the same price ───
@@ -1326,7 +1327,7 @@ async function handleRoute(request, { params }) {
     }
 
     if (path[0] === 'admin' && path[1] === 'city-designs' && path[2] === 'analyze' && method === 'POST') {
-      const { image_base64, city_id, phash } = await request.json()
+      const { image_base64, city_id, phash, force } = await request.json()
       if (!image_base64) return err('image_base64 required')
       await ensurePricingCities(db)
       const city = city_id ? await db.collection('pricing_cities').findOne({ id: city_id }) : null
@@ -1337,7 +1338,7 @@ async function handleRoute(request, { params }) {
       const cleanPhash = typeof phash === 'string' && /^[0-9a-f]{16}$/i.test(phash) ? phash.toLowerCase() : ''
 
       // Already priced this design? Reuse it verbatim — only the city markup is re-applied.
-      const cached = await findCachedAnalysis(db, sha256, cleanPhash)
+      const cached = force ? null : await findCachedAnalysis(db, sha256, cleanPhash)
       if (cached) {
         const r = cached.hit.result || {}
         return ok({
@@ -1377,14 +1378,14 @@ async function handleRoute(request, { params }) {
       if (!content) return err('AI analysis failed — no response', 502)
       let a
       try { a = JSON.parse(content) } catch { return err('AI returned invalid JSON', 502) }
-      const { price: basePrice, note, materials, labour, derived } = reconcileDesignPrice(a)
+      const { price: basePrice, note, itemsTotal, derived } = reconcileDesignPrice(a)
 
       const result = {
         name: String(a.name || 'Untitled Decoration').slice(0, 90),
         description: String(a.description || '').slice(0, 600),
         occasion: a.occasion || '', setup_type: a.setup_type || '', complexity: a.complexity || '',
         items: Array.isArray(a.items) ? a.items.slice(0, 40) : [],
-        materials_cost: materials, labour_cost: labour,
+        items_total: itemsTotal,
         setup_time_minutes: Number(a.setup_time_minutes) || 0,
         closest_comparable: String(a.closest_comparable || '').slice(0, 120),
         price_reasoning: String(a.price_reasoning || '').slice(0, 300),
