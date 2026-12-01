@@ -84,11 +84,7 @@ function readImage(file, max = 1400, quality = 0.85) {
 }
 
 export default function AdminCityPricing() {
-  const { user, showToast } = useApp()
-  // Only a full admin changes city configuration or removes priced designs. A sub-admin can
-  // open a city and price designs with AI, but gets no Add / Edit / Delete controls.
-  const canManage = user?.role === 'admin'
-
+  const { showToast } = useApp()
   const [cities, setCities]     = useState([])
   const [fetching, setFetching] = useState(true)
   const [openCity, setOpenCity] = useState(null)
@@ -112,7 +108,6 @@ export default function AdminCityPricing() {
     return (
       <CityDesigns
         city={current}
-        canManage={canManage}
         onBack={() => { setOpenCity(null); loadCities() }}
       />
     )
@@ -122,7 +117,6 @@ export default function AdminCityPricing() {
     <CityList
       cities={cities}
       fetching={fetching}
-      canManage={canManage}
       onOpen={setOpenCity}
       onChanged={loadCities}
     />
@@ -130,7 +124,7 @@ export default function AdminCityPricing() {
 }
 
 // ═══════════ CITY LIST ═══════════
-function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
+function CityList({ cities, fetching, onOpen, onChanged }) {
   const { showToast } = useApp()
   const [editing, setEditing] = useState(null)   // { id?, name, markup_percent, active }
   const [saving, setSaving]   = useState(false)
@@ -196,11 +190,9 @@ function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
           >
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
-          {canManage && (
-            <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
-              <Plus className="w-4 h-4" /> Add City
-            </Button>
-          )}
+          <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
+            <Plus className="w-4 h-4" /> Add City
+          </Button>
         </div>
       </div>
 
@@ -223,11 +215,9 @@ function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
         <div className="glass-floating rounded-2xl text-center py-16">
           <MapPin className="w-10 h-10 text-gray-200 mx-auto mb-3" />
           <p className="text-gray-400 text-sm">No cities yet</p>
-          {canManage && (
-            <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
-              <Plus className="w-4 h-4 mr-2" /> Add First City
-            </Button>
-          )}
+          <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
+            <Plus className="w-4 h-4 mr-2" /> Add First City
+          </Button>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -263,16 +253,14 @@ function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
                 >
                   <Sparkles className="w-3.5 h-3.5" /> Open &amp; price designs
                 </button>
-                {canManage && (
-                  <div className="flex gap-2">
-                    <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
-                      <Pencil className="w-3.5 h-3.5" /> Edit
-                    </button>
-                    <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
-                  </div>
-                )}
+                <div className="flex gap-2">
+                  <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
+                    <Pencil className="w-3.5 h-3.5" /> Edit
+                  </button>
+                  <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                </div>
               </div>
             )
           })}
@@ -393,7 +381,7 @@ function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
 }
 
 // ═══════════ CITY DETAIL — upload, AI price, save ═══════════
-function CityDesigns({ city, canManage, onBack }) {
+function CityDesigns({ city, onBack }) {
   const { showToast } = useApp()
   const pct = city.markup_percent || 0
 
@@ -690,14 +678,12 @@ function CityDesigns({ city, canManage, onBack }) {
                       <span className="text-lg font-extrabold text-pink-500">{inr(d.final_price)}</span>
                     </div>
                   </div>
-                  {canManage && (
-                    <button
-                      onClick={() => setDeleting(d)}
-                      className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
-                  )}
+                  <button
+                    onClick={() => setDeleting(d)}
+                    className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
                 </div>
               </div>
             ))}

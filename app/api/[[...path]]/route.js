@@ -395,22 +395,11 @@ async function handleRoute(request, { params }) {
     // ====== ADMIN AUTH GATE — all routes below require admin/sub_admin JWT ======
     const PUBLIC_PATHS = [['auth', 'register'], ['auth', 'login'], ['auth', 'google'], ['dp', 'login']]
     const isPublic = PUBLIC_PATHS.some(([p0, p1]) => path[0] === p0 && path[1] === p1)
-    let adminRole = null
     if (!isPublic) {
       const adminPayload = verifyAdminToken(request)
       if (!adminPayload) return err('Unauthorized: admin token required', 401)
-      adminRole = adminPayload.role
     }
 
-    // City configuration and deleting priced designs are FULL-admin only. Hiding the buttons
-    // in the UI is backed by this check, so a sub-admin crafting the request still gets 403.
-    // Mirrors requireFullAdmin in ai_service/api/routes/city-pricing.js.
-    const isCityWrite =
-      (path[0] === 'admin' && path[1] === 'pricing-cities' && method !== 'GET') ||
-      (path[0] === 'admin' && path[1] === 'city-designs' && method === 'DELETE')
-    if (isCityWrite && adminRole !== 'admin') {
-      return err('Only a full admin can change city pricing', 403)
-    }
 
     // ====== AUTH GOOGLE ======
     if (path[0] === 'auth' && path[1] === 'google' && method === 'POST') {
