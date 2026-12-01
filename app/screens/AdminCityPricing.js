@@ -35,14 +35,39 @@ const effectiveMarkup = (name, field) => {
 const applyMarkup = (base, pct) => Math.round((Number(base) || 0) * (1 + (Number(pct) || 0) / 100))
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`
 
-// Downscale in the browser so a 12MP phone photo doesn't become a 20MB request body.
-function fileToBase64(file, max = 1400, quality = 0.85) {
+// 64-bit difference hash — the design's fingerprint. Computed from a 9x8 greyscale
+// thumbnail, so the same design re-saved, resized or re-encoded on another device still
+// hashes to (almost) the same value. The server treats a <=6-bit difference as the same
+// design and reuses its price, which is what stops one design getting three prices.
+function dHashFromImage(img) {
+  const c = document.createElement('canvas')
+  c.width = 9; c.height = 8
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(img, 0, 0, 9, 8)
+  const d = ctx.getImageData(0, 0, 9, 8).data
+  const grey = (i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
+  let bits = ''
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      bits += grey((y * 9 + x) * 4) > grey((y * 9 + x + 1) * 4) ? '1' : '0'
+    }
+  }
+  let hex = ''
+  for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16)
+  return hex
+}
+
+// Downscale in the browser so a 12MP phone photo doesn't become a 20MB request body,
+// and fingerprint it from the SAME decoded bitmap while we have it.
+function readImage(file, max = 1400, quality = 0.85) {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas')
     const img = new Image()
     const reader = new FileReader()
     reader.onload = (ev) => { img.src = ev.target.result }
     img.onload = () => {
+      let phash = ''
+      try { phash = dHashFromImage(img) } catch { /* fingerprint is best-effort */ }
       let { width, height } = img
       if (width > max || height > max) {
         if (width > height) { height = Math.round(height * max / width); width = max }
@@ -50,7 +75,7 @@ function fileToBase64(file, max = 1400, quality = 0.85) {
       }
       canvas.width = width; canvas.height = height
       canvas.getContext('2d').drawImage(img, 0, 0, width, height)
-      resolve(canvas.toDataURL('image/jpeg', quality))
+      resolve({ base64: canvas.toDataURL('image/jpeg', quality), phash })
     }
     img.onerror = reject
     reader.onerror = reject
@@ -59,7 +84,11 @@ function fileToBase64(file, max = 1400, quality = 0.85) {
 }
 
 export default function AdminCityPricing() {
-  const { showToast } = useApp()
+  const { user, showToast } = useApp()
+  // Only a full admin changes city configuration or removes priced designs. A sub-admin can
+  // open a city and price designs with AI, but gets no Add / Edit / Delete controls.
+  const canManage = user?.role === 'admin'
+
   const [cities, setCities]     = useState([])
   const [fetching, setFetching] = useState(true)
   const [openCity, setOpenCity] = useState(null)
@@ -83,6 +112,7 @@ export default function AdminCityPricing() {
     return (
       <CityDesigns
         city={current}
+        canManage={canManage}
         onBack={() => { setOpenCity(null); loadCities() }}
       />
     )
@@ -92,6 +122,7 @@ export default function AdminCityPricing() {
     <CityList
       cities={cities}
       fetching={fetching}
+      canManage={canManage}
       onOpen={setOpenCity}
       onChanged={loadCities}
     />
@@ -99,7 +130,7 @@ export default function AdminCityPricing() {
 }
 
 // ═══════════ CITY LIST ═══════════
-function CityList({ cities, fetching, onOpen, onChanged }) {
+function CityList({ cities, fetching, canManage, onOpen, onChanged }) {
   const { showToast } = useApp()
   const [editing, setEditing] = useState(null)   // { id?, name, markup_percent, active }
   const [saving, setSaving]   = useState(false)
@@ -165,9 +196,11 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
           >
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
-          <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
-            <Plus className="w-4 h-4" /> Add City
-          </Button>
+          {canManage && (
+            <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
+              <Plus className="w-4 h-4" /> Add City
+            </Button>
+          )}
         </div>
       </div>
 
@@ -190,9 +223,11 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
         <div className="glass-floating rounded-2xl text-center py-16">
           <MapPin className="w-10 h-10 text-gray-200 mx-auto mb-3" />
           <p className="text-gray-400 text-sm">No cities yet</p>
-          <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
-            <Plus className="w-4 h-4 mr-2" /> Add First City
-          </Button>
+          {canManage && (
+            <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
+              <Plus className="w-4 h-4 mr-2" /> Add First City
+            </Button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -228,14 +263,16 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
                 >
                   <Sparkles className="w-3.5 h-3.5" /> Open &amp; price designs
                 </button>
-                <div className="flex gap-2">
-                  <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
-                    <Pencil className="w-3.5 h-3.5" /> Edit
-                  </button>
-                  <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
-                </div>
+                {canManage && (
+                  <div className="flex gap-2">
+                    <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
+                      <Pencil className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  </div>
+                )}
               </div>
             )
           })}
@@ -356,7 +393,7 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
 }
 
 // ═══════════ CITY DETAIL — upload, AI price, save ═══════════
-function CityDesigns({ city, onBack }) {
+function CityDesigns({ city, canManage, onBack }) {
   const { showToast } = useApp()
   const pct = city.markup_percent || 0
 
@@ -387,11 +424,19 @@ function CityDesigns({ city, onBack }) {
     setAnalyzing(true)
     setDraft(null)
     try {
-      const image_base64 = await fileToBase64(file)
-      const d = await api('admin/city-designs/analyze', { method: 'POST', body: { image_base64, city_id: city.id } })
+      const { base64, phash } = await readImage(file)
+      const d = await api('admin/city-designs/analyze', {
+        method: 'POST',
+        body: { image_base64: base64, city_id: city.id, phash },
+      })
       if (d?.error) { showToast(d.error, 'error'); return }
       setDraft({ ...d, base_price: String(d.base_price) })
-      showToast(`Priced at ${inr(d.final_price)} — review and save`, 'success')
+      showToast(
+        d.reused
+          ? `Same design as before — reusing ${inr(d.final_price)}`
+          : `Priced at ${inr(d.final_price)} — review and save`,
+        'success',
+      )
     } catch {
       showToast('Could not read that image. Try another file.', 'error')
     } finally {
@@ -419,9 +464,14 @@ function CityDesigns({ city, onBack }) {
         setup_type: draft.setup_type,
         complexity: draft.complexity,
         base_price: draftBase,
+        // The fingerprint travels with the save so this design keeps THIS price next time —
+        // including a price the admin corrected by hand just now.
+        image_sha256: draft.image_sha256,
+        phash: draft.phash,
         ai: {
           items: draft.items, materials_cost: draft.materials_cost, labour_cost: draft.labour_cost,
           setup_time_minutes: draft.setup_time_minutes, price_reasoning: draft.price_reasoning,
+          closest_comparable: draft.closest_comparable,
         },
       },
     })
@@ -493,8 +543,17 @@ function CityDesigns({ city, onBack }) {
         <div className="glass-floating rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-pink-500" />
-            <h4 className="font-display text-xl text-gray-900">AI Result — review &amp; save</h4>
+            <h4 className="font-display text-xl text-gray-900">
+              {draft.reused ? 'Known design — same price as before' : 'AI Result — review & save'}
+            </h4>
           </div>
+
+          {draft.reused && (
+            <div className="flex items-start gap-2 px-4 py-3 bg-green-50 border border-green-100 rounded-xl">
+              <Check className="w-4 h-4 text-green-500 shrink-0 mt-0.5" />
+              <p className="text-xs text-green-700 leading-relaxed">{draft.reused_note}</p>
+            </div>
+          )}
 
           <div className="flex flex-col md:flex-row gap-5">
             <div className="md:w-56 shrink-0">
@@ -558,7 +617,12 @@ function CityDesigns({ city, onBack }) {
             {!priceValid && (
               <p className="text-[11px] text-red-500">Base price must be between {inr(MIN_PRICE)} and {inr(MAX_PRICE)}.</p>
             )}
-            {draft.price_reasoning && <p className="text-[11px] text-gray-500 italic pt-1">{draft.price_reasoning}</p>}
+            {draft.closest_comparable && (
+              <p className="text-[11px] text-gray-500 pt-1">
+                Benchmarked against your own past job: <span className="font-semibold text-gray-600">{draft.closest_comparable}</span>
+              </p>
+            )}
+            {draft.price_reasoning && <p className="text-[11px] text-gray-500 italic">{draft.price_reasoning}</p>}
             {draft.price_note && (
               <p className="text-[11px] text-amber-600 flex items-start gap-1">
                 <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" /> {draft.price_note}
@@ -626,12 +690,14 @@ function CityDesigns({ city, onBack }) {
                       <span className="text-lg font-extrabold text-pink-500">{inr(d.final_price)}</span>
                     </div>
                   </div>
-                  <button
-                    onClick={() => setDeleting(d)}
-                    className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
+                  {canManage && (
+                    <button
+                      onClick={() => setDeleting(d)}
+                      className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
