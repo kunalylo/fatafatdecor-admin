@@ -84,7 +84,11 @@ function readImage(file, max = 1400, quality = 0.85) {
 }
 
 export default function AdminCityPricing() {
-  const { showToast } = useApp()
+  const { user, showToast } = useApp()
+  // Adding, editing or deleting a CITY is full-admin only — a city's markup governs every
+  // design priced under it. Everything INSIDE a city (uploading, pricing, managing designs)
+  // stays open to sub-admins who hold the `citypricing` permission.
+  const canManageCities = user?.role === 'admin'
   const [cities, setCities]     = useState([])
   const [fetching, setFetching] = useState(true)
   const [openCity, setOpenCity] = useState(null)
@@ -117,6 +121,7 @@ export default function AdminCityPricing() {
     <CityList
       cities={cities}
       fetching={fetching}
+      canManageCities={canManageCities}
       onOpen={setOpenCity}
       onChanged={loadCities}
     />
@@ -124,7 +129,7 @@ export default function AdminCityPricing() {
 }
 
 // ═══════════ CITY LIST ═══════════
-function CityList({ cities, fetching, onOpen, onChanged }) {
+function CityList({ cities, fetching, canManageCities, onOpen, onChanged }) {
   const { showToast } = useApp()
   const [editing, setEditing] = useState(null)   // { id?, name, markup_percent, active }
   const [saving, setSaving]   = useState(false)
@@ -190,9 +195,11 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
           >
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
-          <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
-            <Plus className="w-4 h-4" /> Add City
-          </Button>
+          {canManageCities && (
+            <Button onClick={openCreate} className="btn-primary-luxury text-white border-0 rounded-xl h-9 px-3 flex items-center gap-1.5 text-sm">
+              <Plus className="w-4 h-4" /> Add City
+            </Button>
+          )}
         </div>
       </div>
 
@@ -202,7 +209,7 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
         <p className="text-xs text-blue-700 leading-relaxed">
           Put the markup in the city name and it is used automatically — <strong>&ldquo;Ranchi Normal&rdquo;</strong> prices
           at the AI&rsquo;s best price, <strong>&ldquo;Delhi 25%&rdquo;</strong> adds 25% on top. A name without either
-          falls back to the Markup field. Changing a city&rsquo;s markup re-prices every design already saved under it.
+          falls back to the Markup field.{canManageCities && <> Changing a city&rsquo;s markup re-prices every design already saved under it.</>}
         </p>
       </div>
 
@@ -215,9 +222,11 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
         <div className="glass-floating rounded-2xl text-center py-16">
           <MapPin className="w-10 h-10 text-gray-200 mx-auto mb-3" />
           <p className="text-gray-400 text-sm">No cities yet</p>
-          <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
-            <Plus className="w-4 h-4 mr-2" /> Add First City
-          </Button>
+          {canManageCities && (
+            <Button onClick={openCreate} variant="outline" className="mt-4 rounded-xl border-pink-200 text-pink-500">
+              <Plus className="w-4 h-4 mr-2" /> Add First City
+            </Button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -253,14 +262,16 @@ function CityList({ cities, fetching, onOpen, onChanged }) {
                 >
                   <Sparkles className="w-3.5 h-3.5" /> Open &amp; price designs
                 </button>
-                <div className="flex gap-2">
-                  <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
-                    <Pencil className="w-3.5 h-3.5" /> Edit
-                  </button>
-                  <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
-                </div>
+                {canManageCities && (
+                  <div className="flex gap-2">
+                    <button onClick={() => openEdit(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-50 text-blue-500 text-xs font-semibold hover:bg-blue-100 transition-colors">
+                      <Pencil className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button onClick={() => setDeleting(city)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-red-50 text-red-400 text-xs font-semibold hover:bg-red-100 transition-colors">
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  </div>
+                )}
               </div>
             )
           })}
